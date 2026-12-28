@@ -10,7 +10,6 @@ CREATE DATABASE IF NOT EXISTS pos_system
 USE pos_system;
 
 SET FOREIGN_KEY_CHECKS = 0;
-
 DROP TABLE IF EXISTS audit_logs;
 DROP TABLE IF EXISTS backups;
 DROP TABLE IF EXISTS import_jobs;
@@ -20,6 +19,7 @@ DROP TABLE IF EXISTS tax_rates;
 DROP TABLE IF EXISTS expenses;
 DROP TABLE IF EXISTS expense_categories;
 DROP TABLE IF EXISTS receipt_items;
+DROP TABLE IF EXISTS discount_products;
 DROP TABLE IF EXISTS receipts;
 DROP TABLE IF EXISTS discounts;
 DROP TABLE IF EXISTS inventory;
@@ -147,6 +147,8 @@ CREATE TABLE categories (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     business_id BIGINT UNSIGNED NOT NULL,
     name VARCHAR(100) NOT NULL,
+    avatar_type VARCHAR(20) DEFAULT 'shape',
+    avatar_value VARCHAR(255),
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -167,10 +169,9 @@ CREATE TABLE products (
     sku VARCHAR(100),
     name VARCHAR(150) NOT NULL,
     image_url VARCHAR(500),
+    unit VARCHAR(30) NOT NULL DEFAULT 'pcs',
     purchase_price DECIMAL(12,2) NOT NULL DEFAULT 0.00,
     selling_price DECIMAL(12,2) NOT NULL DEFAULT 0.00,
-    stock_quantity DECIMAL(12,3) NOT NULL DEFAULT 0.000,
-    low_stock_threshold DECIMAL(12,3) NOT NULL DEFAULT 0.000,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -227,6 +228,42 @@ CREATE TABLE discounts (
         ON DELETE CASCADE
 );
 
+CREATE TABLE discount_products (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    discount_id BIGINT UNSIGNED NOT NULL,
+    product_id BIGINT UNSIGNED NOT NULL,
+
+    CONSTRAINT fk_discount_products_discount
+        FOREIGN KEY (discount_id) REFERENCES discounts(id)
+        ON DELETE CASCADE,
+
+    CONSTRAINT fk_discount_products_product
+        FOREIGN KEY (product_id) REFERENCES products(id)
+        ON DELETE CASCADE,
+
+    CONSTRAINT uq_discount_products
+        UNIQUE (discount_id, product_id)
+);
+
+
+-- 15. tax_rates
+CREATE TABLE tax_rates (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    business_id BIGINT UNSIGNED NOT NULL,
+    name VARCHAR(100) NOT NULL,
+    rate DECIMAL(5,2) NOT NULL DEFAULT 0.00,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+
+    CONSTRAINT fk_tax_rates_business
+        FOREIGN KEY (business_id) REFERENCES businesses(id)
+        ON DELETE CASCADE,
+
+    CONSTRAINT uq_tax_rates_business_name
+        UNIQUE (business_id, name)
+);
+
 -- 11. receipts
 CREATE TABLE receipts (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -234,17 +271,24 @@ CREATE TABLE receipts (
     branch_id BIGINT UNSIGNED NOT NULL,
     user_id BIGINT UNSIGNED,
     device_id BIGINT UNSIGNED,
+    client_uuid CHAR(36) NOT NULL,
+    tax_rate_id BIGINT UNSIGNED,
     receipt_no VARCHAR(100) NOT NULL,
     subtotal DECIMAL(12,2) NOT NULL DEFAULT 0.00,
     discount_amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
     tax_amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
     total_amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
-    payment_method VARCHAR(50) NOT NULL,
+    payment_method VARCHAR(50),
+    payment_status ENUM('paid', 'unpaid') NOT NULL DEFAULT 'unpaid',
     customer_name VARCHAR(150),
     status ENUM('completed', 'voided', 'refunded') NOT NULL DEFAULT 'completed',
     sold_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    
+        CONSTRAINT fk_receipts_tax_rate
+        FOREIGN KEY (tax_rate_id) REFERENCES tax_rates(id)
+        ON DELETE SET NULL,
 
     CONSTRAINT fk_receipts_business
         FOREIGN KEY (business_id) REFERENCES businesses(id)
@@ -261,9 +305,11 @@ CREATE TABLE receipts (
     CONSTRAINT fk_receipts_device
         FOREIGN KEY (device_id) REFERENCES devices(id)
         ON DELETE SET NULL,
+CONSTRAINT uq_receipts_branch_receipt_no
+    UNIQUE (branch_id, receipt_no),
 
-    CONSTRAINT uq_receipts_branch_receipt_no
-        UNIQUE (branch_id, receipt_no)
+CONSTRAINT uq_receipts_client_uuid
+    UNIQUE (client_uuid)
 );
 
 -- 12. receipt_items
@@ -335,24 +381,6 @@ CREATE TABLE expenses (
         ON DELETE SET NULL
 );
 
--- 15. tax_rates
-CREATE TABLE tax_rates (
-    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    business_id BIGINT UNSIGNED NOT NULL,
-    name VARCHAR(100) NOT NULL,
-    rate DECIMAL(5,2) NOT NULL DEFAULT 0.00,
-    is_active BOOLEAN NOT NULL DEFAULT TRUE,
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-
-    CONSTRAINT fk_tax_rates_business
-        FOREIGN KEY (business_id) REFERENCES businesses(id)
-        ON DELETE CASCADE,
-
-    CONSTRAINT uq_tax_rates_business_name
-        UNIQUE (business_id, name)
-);
-
 -- 16. notifications
 CREATE TABLE notifications (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -376,11 +404,14 @@ CREATE TABLE notifications (
 -- 17. sync_operations
 CREATE TABLE sync_operations (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    idempotency_key VARCHAR(100) NOT NULL,
     business_id BIGINT UNSIGNED NOT NULL,
     device_id BIGINT UNSIGNED,
     operation_type VARCHAR(50) NOT NULL,
     entity_type VARCHAR(50) NOT NULL,
     entity_id BIGINT UNSIGNED,
+    payload JSON,
+    retry_count INT UNSIGNED NOT NULL DEFAULT 0,
     status ENUM('pending', 'synced', 'failed') NOT NULL DEFAULT 'pending',
     error_message TEXT,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -392,7 +423,10 @@ CREATE TABLE sync_operations (
 
     CONSTRAINT fk_sync_operations_device
         FOREIGN KEY (device_id) REFERENCES devices(id)
-        ON DELETE SET NULL
+        ON DELETE SET NULL,
+
+        CONSTRAINT uq_sync_operations_idempotency
+        UNIQUE (idempotency_key)
 );
 
 -- 18. import_jobs

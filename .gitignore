@@ -1,14 +1,52 @@
 
+# Dependencies
 node_modules/
-dist/
-build/
-.expo/
+
+# Environment variables
 .env
 .env.*
 !.env.example
 
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# React Native
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+.metro-health-check*
+
+# Generated native folders
+/ios
+/android
+
+# Logs
 *.log
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# Testing
+coverage/
+
+# TypeScript
+*.tsbuildinfo
+
+# macOS and Windows
 .DS_Store
 Thumbs.db
+*.pem
 
-coverage/
+# IDE
+.idea/
+.vscode/
+
+# Temporary files
+*.tmp
